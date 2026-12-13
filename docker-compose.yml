@@ -1,0 +1,143 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vehicle_app
+    restart: unless-stopped
+    working_dir: /var/www
+    expose:
+      - "9000"          # chỉ nginx gọi vào, không public
+    volumes:
+      - ./app:/var/www/app
+      - ./bootstrap:/var/www/bootstrap
+      - ./config:/var/www/config
+      - ./database:/var/www/database
+      - ./resources:/var/www/resources
+      - ./routes:/var/www/routes
+      - ./public:/var/www/public
+      - ./composer.json:/var/www/composer.json
+      - ./composer.lock:/var/www/composer.lock
+      - ./.env:/var/www/.env
+      - vendor_data:/var/www/vendor
+      - storage_data:/var/www/storage
+    depends_on:
+      - db
+    networks:
+      - laravel_network
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vehicle_worker
+    restart: unless-stopped
+    volumes:
+      - ./app:/var/www/app
+      - ./bootstrap:/var/www/bootstrap
+      - ./config:/var/www/config
+      - ./database:/var/www/database
+      - ./resources:/var/www/resources
+      - ./routes:/var/www/routes
+      - ./public:/var/www/public
+      - ./composer.json:/var/www/composer.json
+      - ./composer.lock:/var/www/composer.lock
+      - ./.env:/var/www/.env
+      - vendor_data:/var/www/vendor
+      - storage_data:/var/www/storage
+    command: "php artisan queue:work --queue=default database --sleep=3 --tries=3 --max-jobs=20 --max-time=3600"
+    deploy:
+      replicas: 1
+    networks:
+      - laravel_network
+
+  schedule:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vehicle_schedule
+    restart: unless-stopped
+    volumes:
+      - ./app:/var/www/app
+      - ./bootstrap:/var/www/bootstrap
+      - ./config:/var/www/config
+      - ./database:/var/www/database
+      - ./resources:/var/www/resources
+      - ./routes:/var/www/routes
+      - ./public:/var/www/public
+      - ./composer.json:/var/www/composer.json
+      - ./composer.lock:/var/www/composer.lock
+      - ./.env:/var/www/.env
+      - vendor_data:/var/www/vendor
+      - storage_data:/var/www/storage
+    command: "php artisan schedule:work"
+    networks:
+      - laravel_network
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    container_name: vehicle_nginx
+    # KHÔNG đặt container_name cố định vì sẽ chạy nhiều instance (scale)
+    expose:
+      - "80"            # chỉ web (load balancer) gọi vào, không public
+    volumes:
+      - ./public:/var/www/public:cached
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - laravel_network
+
+  web:
+    image: nginx:alpine
+    container_name: vehicle_web
+    restart: unless-stopped
+    ports:
+      - "8888:80"       # client gọi vào đây
+    volumes:
+      - ./nginx/lb.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - nginx
+    networks:
+      - laravel_network
+
+  db:
+    image: mysql:8
+    container_name: vehicle_db
+    restart: unless-stopped
+    ports:
+      - "3367:3306"
+    environment:
+      MYSQL_DATABASE: vehicle
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - laravel_network
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: vehicle_phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "8181:80"
+    environment:
+      PMA_HOST: db
+      MYSQL_ROOT_PASSWORD: root
+    depends_on:
+      - db
+    networks:
+      - laravel_network
+
+networks:
+  laravel_network:
+
+volumes:
+  db_data:
+  vendor_data:
+  storage_data:
